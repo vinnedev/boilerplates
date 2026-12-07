@@ -1,30 +1,17 @@
 # Boilerplates
 
-Bases de código para criar serviços com a mesma organização de pastas, convenções de nomes e fluxo de execução. Cada base tem seu próprio módulo, instruções e testes.
+Styleguides de arquitetura para usar como contexto ao pedir a uma LLM que crie um projeto. Cada pasta do catálogo descreve uma arquitetura. Dentro dela, os guias ocupam as mesmas pastas que o código vai ocupar no projeto de destino.
 
-| Base | O que você encontra |
+| Quero… | Por onde começar |
 | --- | --- |
-| [Microsserviço Go](go/microservice/) | API HTTP com grupos v1 e v2, um recurso de exemplo, repositórios SQL, MySQL local e testes de contrato. |
+| Criar um microsserviço em Go | [Mapa da arquitetura Go](go/microservice/README.md) |
+| Acompanhar a implementação do zero até os testes | [Roteiro de construção](go/microservice/ROTEIRO.md) |
+| Copiar um prompt, acrescentar um recurso ou revisar uma entrega | [Prompts de trabalho](go/microservice/PROMPTS.md) |
+| Consultar o estilo Go na implementação e na revisão | [Boas práticas](go/BOAS-PRATICAS.md) · [Decisões de estilo](go/DECISOES-DE-ESTILO.md) |
+| Entender como v1 e v2 convivem | [Montagem e registro das rotas](go/microservice/routes/README.md) |
 
-## Criar um serviço
+## Como usar
 
-Na raiz de um clone deste repositório, execute com Git, Go e Python 3.8 ou superior. Escolha um diretório que ainda não existe.
+Leia também as [instruções para agentes](AGENTS.md). Abra este catálogo e o diretório do novo serviço no contexto da LLM. Se ela trabalha com repositórios remotos, dê acesso de leitura a este repositório privado. Copie o prompt de criação e preencha o módulo, o domínio, as operações e o destino. A LLM percorre os guias e escreve a implementação no destino informado.
 
-```sh
-python3 scripts/new-go-service.py github.com/vinnedev/catalogo ../catalogo
-cd ../catalogo
-cp .env.sample .env
-docker compose up --build -d
-curl -fsS http://localhost:8080/api/v1/items/1
-curl -fsS http://localhost:8080/api/v2/items/1
-```
-
-O gerador extrai a base Go do commit local `HEAD`, atualiza o caminho do módulo e os imports e leva junto as instruções e a CI do serviço. Defina `SERVICE_NAME` no `.env` para identificar o novo serviço nos logs. O diretório gerado pode ser versionado como um repositório independente.
-
-## Usar a base com uma LLM
-
-Após gerar o serviço, abra a pasta dele e adapte este pedido.
-
-> Leia o AGENTS.md, docs/arquitetura.md e o fluxo completo de items, da rota ao repositório. Implemente o recurso **[nome]** para **[caso de uso]**, com **[método, rota, versão e contrato]**. Siga a disposição das pastas, os nomes dos arquivos e a composição de dependências do exemplo. Mostre quais arquivos implementam cada etapa e rode os testes das versões afetadas.
-
-Para consultar a referência diretamente no monorepo, comece pelas [instruções do módulo](go/microservice/AGENTS.md) e pelo [mapa de arquitetura](go/microservice/docs/arquitetura.md).
+Para orientar uma alteração pequena, envie o guia da camada correspondente junto do mapa. Por exemplo, ao mudar um contrato da v2, use os guias de [rotas](go/microservice/routes/README.md), [contratos](go/microservice/contracts/README.md) e [testes](go/microservice/tests/README.md).
