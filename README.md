@@ -1,10 +1,11 @@
 # Boilerplates
 
-Markdown architecture guides for building services with an LLM. Choose the guide that matches how work enters your service. Each guide mirrors the directories the implementation will use in the target project. Under `go/`, `http/` covers request/response APIs. The sibling name `event-worker/` is reserved for the future event-processing guide.
+Markdown architecture guides for building services with an LLM. Choose the guide that matches how work enters your service. Each guide mirrors the directories the implementation will use in the target project. Under `go/`, `http/` covers request/response APIs and `event-worker/` covers services that consume messages from a broker.
 
 | Task | Guide |
 | --- | --- |
 | Build a Go service that receives HTTP requests | [HTTP architecture map](go/http/README.md) |
+| Build a Go service that consumes events from a broker (AMQP, Kafka, SQS, Pub/Sub, HTTP push) | [Event worker guide](go/event-worker/README.md) · [Agent rules](go/event-worker/AGENTS.md) |
 | Follow an HTTP operation from its public contract to a working test | [Build guide](go/http/BUILD-GUIDE.md) |
 | Create a service, add a resource, or review an implementation | [Ready-to-use prompts](go/http/PROMPTS.md) |
 | Choose how v1 and v2 expose the same resource | [Route registration and versioning](go/http/routes/README.md) |
