@@ -1,0 +1,30 @@
+name: Boilerplates
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  go-microservice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/microservice/go.mod
+          cache-dependency-path: go/microservice/go.sum
+      - id: generate
+        run: python3 scripts/new-go-service.py example.org/catalog "$RUNNER_TEMP/catalog"
+      - name: Verificar o serviço gerado
+        working-directory: ${{ runner.temp }}/catalog
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go build ./...
+          cp .env.sample .env
+          docker compose up -d --build --wait
+          set -o pipefail
+          curl -fsS --retry 5 --retry-connrefused http://localhost:8080/api/v1/items/1 | jq -e '. == {"id":1,"name":"example"}'
+          curl -fsS http://localhost:8080/api/v2/items/1 | jq -e '. == {"data":{"id":1,"name":"example"}}'
+          MYSQL_CONNECTION_STRING='app:local-example@tcp(127.0.0.1:3307)/app' RUN_DB_TESTS=1 go test -race ./...
+      - if: always() && steps.generate.outcome == 'success'
+        working-directory: ${{ runner.temp }}/catalog
+        run: docker compose --env-file .env.sample down -v

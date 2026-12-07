@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.sample
+/bin/
+*.test
+*.out
+go.work
+go.work.sum
+.DS_Store
