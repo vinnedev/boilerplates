@@ -1,17 +1,17 @@
 # Boilerplates
 
-Styleguides de arquitetura para usar como contexto ao pedir a uma LLM que crie um projeto. Cada pasta do catálogo descreve uma arquitetura. Dentro dela, os guias ocupam as mesmas pastas que o código vai ocupar no projeto de destino.
+Markdown architecture guides for building services with an LLM. Choose the guide that matches how work enters your service. Each guide mirrors the directories the implementation will use in the target project. Under `go/`, `http/` covers request/response APIs. The sibling name `event-worker/` is reserved for the future event-processing guide.
 
-| Quero… | Por onde começar |
+| Task | Guide |
 | --- | --- |
-| Criar um microsserviço em Go | [Mapa da arquitetura Go](go/microservice/README.md) |
-| Acompanhar a implementação do zero até os testes | [Roteiro de construção](go/microservice/ROTEIRO.md) |
-| Copiar um prompt, acrescentar um recurso ou revisar uma entrega | [Prompts de trabalho](go/microservice/PROMPTS.md) |
-| Consultar o estilo Go na implementação e na revisão | [Boas práticas](go/BOAS-PRATICAS.md) · [Decisões de estilo](go/DECISOES-DE-ESTILO.md) |
-| Entender como v1 e v2 convivem | [Montagem e registro das rotas](go/microservice/routes/README.md) |
+| Build a Go service that receives HTTP requests | [HTTP architecture map](go/http/README.md) |
+| Follow an HTTP operation from its public contract to a working test | [Build guide](go/http/BUILD-GUIDE.md) |
+| Create a service, add a resource, or review an implementation | [Ready-to-use prompts](go/http/PROMPTS.md) |
+| Choose how v1 and v2 expose the same resource | [Route registration and versioning](go/http/routes/README.md) |
+| Apply Go conventions during implementation and review | [Best practices](go/BEST-PRACTICES.md) · [Style decisions](go/STYLE-DECISIONS.md) |
 
-## Como usar
+## Using the catalog
 
-Leia também as [instruções para agentes](AGENTS.md). Abra este catálogo e o diretório do novo serviço no contexto da LLM. Se ela trabalha com repositórios remotos, dê acesso de leitura a este repositório privado. Copie o prompt de criação e preencha o módulo, o domínio, as operações e o destino. A LLM percorre os guias e escreve a implementação no destino informado.
+Give the LLM read access to this catalog and write access to the target service directory. If it reads remote repositories, it needs access to this private repository. Start with the agent instructions, then fill in the module path, domain, operations, and destination in the creation prompt. [Agent instructions](AGENTS.md) · [Creation prompt](go/http/PROMPTS.md)
 
-Para orientar uma alteração pequena, envie o guia da camada correspondente junto do mapa. Por exemplo, ao mudar um contrato da v2, use os guias de [rotas](go/microservice/routes/README.md), [contratos](go/microservice/contracts/README.md) e [testes](go/microservice/tests/README.md).
+For a small change, provide the architecture map and the guides for the affected layers. For example, a change to a v2 response involves [routes](go/http/routes/README.md), [contracts](go/http/contracts/README.md), and [tests](go/http/tests/README.md).

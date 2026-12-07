@@ -1,14 +1,14 @@
-# Como interpretar este repositório
+# Working with this catalog
 
-Este catálogo contém convenções de arquitetura em Markdown. Os caminhos terminados em `.go`, arquivos de ambiente e workflows citados no texto descrevem o que criar no projeto de destino.
+This repository contains architecture conventions in Markdown. References to Go files, environment files, and workflows describe what to create in the target project. Write guides, prompts, filenames, placeholders, and examples in English. Describe infrastructure by the capability the service needs.
 
-## Quando o pedido for criar ou alterar um serviço Go
+## When building or changing a Go HTTP service
 
-1. Identifique o diretório de destino e o caminho do módulo. Leia o [mapa Go](go/microservice/README.md) e o [roteiro](go/microservice/ROTEIRO.md). Consulte as [boas práticas](go/BOAS-PRATICAS.md) e as [decisões de estilo](go/DECISOES-DE-ESTILO.md) para implementar e revisar o código. Siga os links das camadas envolvidas antes de propor a árvore de arquivos.
-2. Use os requisitos do domínio para escolher recursos, contratos e políticas. Reproduza as fronteiras, nomes de arquivos e pontos de montagem descritos no mapa. Em um serviço existente, leia primeiro as instruções e a composição já adotadas por ele.
-3. Implemente no diretório de destino. Preserve os arquivos Markdown do catálogo como referência. Ao finalizar, confira os contratos pela entrada HTTP e informe o que foi executado.
-4. Para tarefas de criação, evolução ou conferência, use os [prompts](go/microservice/PROMPTS.md).
+1. Identify the target directory and Go module path. Read the architecture map and build guide, then follow the links for each layer the change touches before proposing a file tree. [Architecture map](go/http/README.md) · [Build guide](go/http/BUILD-GUIDE.md)
+2. Choose resources, contracts, and access policies based on the domain requirements. Follow the documented package boundaries, filenames, and registration points. For an existing service, read its own instructions and inspect its wiring first. Use the Go references when making or reviewing implementation decisions. [Best practices](go/BEST-PRACTICES.md) · [Style decisions](go/STYLE-DECISIONS.md)
+3. Write the implementation in the target directory. Verify the contracts through the HTTP entry point and report which checks ran.
+4. Use the prompts for service creation, version changes, and architecture reviews. [Prompts](go/http/PROMPTS.md)
 
-## Quando o pedido for manter o catálogo
+## When maintaining the catalog
 
-Edite o Markdown na pasta que representa a responsabilidade afetada. Atualize os links no mapa, no roteiro e nos guias vizinhos se o percurso mudar. Diferencie a convenção observada, as variações existentes e extensões propostas. Use UTF-8 e exemplos de domínio substituíveis.
+Edit the Markdown guide in the directory responsible for the decision. If the path through the service changes, update the map, the build guide, and links from neighboring layers. Distinguish conventions observed in the reference project from proposed extensions. Use UTF-8 and domain examples a team can replace with its own.
