@@ -1,0 +1,66 @@
+name: check
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go/event-worker/go.mod
+          cache-dependency-path: go/*/go.sum
+      - run: python3 scripts/catalog.py validate
+      - run: python3 -m unittest scripts/test_catalog.py
+        env:
+          CATALOG_RUN_AFTER: "1"
+
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        boilerplate:
+          - go/event-worker
+          - go/http
+    defaults:
+      run:
+        working-directory: ${{ matrix.boilerplate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: ${{ matrix.boilerplate }}/go.mod
+          cache-dependency-path: ${{ matrix.boilerplate }}/go.sum
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        with:
+          version: v2.15.0
+          working-directory: ${{ matrix.boilerplate }}
+      - run: go mod verify
+      - run: go tool govulncheck ./...
+      - run: go test -race -count=1 ./...
+      - run: docker build -t boilerplate:check .
