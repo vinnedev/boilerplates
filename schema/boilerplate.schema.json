@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vinnedev/boilerplates/schema/boilerplate.schema.json",
+  "title": "Boilerplate manifest",
+  "description": "Describes one boilerplate of the catalog: when to pick it, what to ask before creating a project from it, and how to copy it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "summary", "language", "runtime", "kind", "maturity", "use_when", "avoid_when", "signals", "stack", "docs", "inputs", "options", "discovery", "scaffold"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)+$", "description": "Path of the boilerplate from the catalog root, such as go/event-worker." },
+    "name": { "type": "string" },
+    "summary": { "type": "string", "description": "One sentence a person can use to decide whether to read further." },
+    "language": { "type": "string", "description": "Lowercase language name, such as go or typescript." },
+    "runtime": { "type": "string", "description": "Runtime and minimum version, such as go1.27.4, node24 or bun1.3." },
+    "kind": { "type": "string", "description": "How work enters the service, such as http-api or event-worker." },
+    "maturity": { "enum": ["experimental", "stable", "deprecated"] },
+    "use_when": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "avoid_when": { "type": "array", "items": { "type": "string" } },
+    "signals": { "type": "array", "items": { "type": "string" }, "description": "Words in a project description that point to this boilerplate." },
+    "stack": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Concrete technology choices, by capability." },
+    "docs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["guide", "agent_rules"],
+      "properties": {
+        "guide": { "type": "string" },
+        "agent_rules": { "type": "string" },
+        "recipes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "description": "Free-text values required to create a project.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "prompt", "pattern", "example"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "prompt": { "type": "string" },
+          "pattern": { "type": "string", "description": "Regular expression the whole value must match." },
+          "example": { "type": "string" }
+        }
+      }
+    },
+    "options": {
+      "type": "array",
+      "description": "Choices that decide which parts of the boilerplate are copied.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "prompt", "multiple", "default", "choices"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "prompt": { "type": "string" },
+          "multiple": { "type": "boolean" },
+          "default": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "choices": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "label", "hint"],
+              "properties": {
+                "value": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+                "label": { "type": "string" },
+                "hint": { "type": "string", "description": "When this choice is the right one." },
+                "paths": { "type": "array", "items": { "type": "string" }, "description": "Files and folders removed when the choice is not selected." },
+                "lines": {
+                  "type": "array",
+                  "description": "Single lines removed when the choice is not selected.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["file", "contains"],
+                    "properties": {
+                      "file": { "type": "string" },
+                      "contains": { "type": "string" }
+                    }
+                  }
+                },
+                "env_prefixes": { "type": "array", "items": { "type": "string" }, "description": "Variables with these prefixes are removed from the environment example when the choice is not selected." }
+              }
+            }
+          }
+        }
+      }
+    },
+    "discovery": {
+      "type": "array",
+      "description": "Questions to ask the engineer before writing domain code. They do not change which files are copied.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "ask", "why"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "ask": { "type": "string" },
+          "why": { "type": "string" },
+          "read": { "type": "string", "description": "Guide page that explains how the answer changes the code." }
+        }
+      }
+    },
+    "scaffold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exclude", "replace", "env_example", "after"],
+      "properties": {
+        "exclude": { "type": "array", "items": { "type": "string" }, "description": "Paths never copied to a new project." },
+        "replace": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string", "description": "Replacement text. {name} is replaced by the input with that name, or by the first selected value of the option with that name." },
+              "files": { "type": "array", "items": { "type": "string" }, "description": "Glob patterns. Every text file when absent." }
+            }
+          }
+        },
+        "env_example": { "type": "string", "description": "File that lists the environment variables, or an empty string." },
+        "after": { "type": "array", "items": { "type": "array", "items": { "type": "string" }, "minItems": 1 }, "description": "Commands run in the new project, each as an argument list." }
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "schema": "schema/boilerplate.schema.json",
+  "triage": [
+    {
+      "id": "entry",
+      "ask": "How does work reach the service: a caller waiting for a response, messages from a broker, a schedule, or a command line?",
+      "why": "The entry point decides the kind of boilerplate before any language or framework preference.",
+      "answers": {
+        "A caller waits for the response": "http-api",
+        "Messages or events arrive from a broker or a push subscription": "event-worker"
+      }
+    },
+    {
+      "id": "language",
+      "ask": "Is the language or runtime already decided by the team, the platform or existing libraries?",
+      "why": "It narrows the list to the boilerplates of that runtime. When it is open, prefer the runtime the team already operates in production."
+    },
+    {
+      "id": "state",
+      "ask": "What state does the service own, and which database engine stores it?",
+      "why": "Each boilerplate ships one concrete database choice. A different engine means adapting the repository layer, which is worth knowing before starting."
+    },
+    {
+      "id": "exposure",
+      "ask": "Who calls or feeds the service: the public internet, other internal services, or a managed platform?",
+      "why": "It decides authentication, rate limiting and which transports or middlewares to keep."
+    },
+    {
+      "id": "operations",
+      "ask": "Where will it run, and what does that platform expect: an HTTP port to probe, a container image, a termination grace period?",
+      "why": "It confirms that the container, readiness and shutdown behavior of the boilerplate match the platform."
+    },
+    {
+      "id": "scale",
+      "ask": "What load and latency are expected at launch and at ten times that?",
+      "why": "It sets pool sizes, concurrency and timeouts, and reveals when a single boilerplate is not enough and the system needs both an API and a worker."
+    }
+  ],
+  "boilerplates": [
+    "go/http",
+    "go/event-worker"
+  ]
+}
