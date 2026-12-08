@@ -1,8 +1,8 @@
 # Go event worker
 
-A guide for building a Go microservice that receives events from a message broker, applies a domain rule and persists the result. The structure comes from `sync-service`, a LavinMQ consumer backed by PostgreSQL, generalized so that the transport is a swappable adapter. The same layout serves pull transports (AMQP with RabbitMQ or LavinMQ, Kafka, Amazon SQS, Google Pub/Sub) and push transports that call the service over HTTP (Cloudflare Queues through a Worker, Pub/Sub push), and the domain code knows none of them.
+A guide for building a Go microservice that receives events from a message broker, applies a domain rule and persists the result. The structure comes from `sync-service`, a LavinMQ consumer backed by PostgreSQL, generalized so that the transport is a swappable adapter. The same layout serves pull transports (AMQP with RabbitMQ or LavinMQ, Kafka, Amazon SQS, Google Pub/Sub) and push transports that call the service over HTTP through a bridge (such as a Cloudflare Queues consumer Worker), and the domain code knows none of them.
 
-This folder contains no runnable code. The directory tree is the tree of the final service, and every directory holds a README that states what belongs there, how to write it and which other parts it talks to. Code blocks in the READMEs are shapes to follow, not files to paste without adapting.
+This folder is both the guide and a runnable template. Every directory holds a README that states what belongs there, how to write it and which other parts it talks to, next to the working, tested code it describes. The code is the source of truth: a snippet that shows an existing file is copied from it, and the recipes describe code still to be written. A new service is created from this folder with the catalog script, as described in [creating a service](#creating-a-service).
 
 Language-level rules come from the [Google Go Style Guide](docs/go-style/README.md). This guide adds the service-level rules on top.
 
@@ -14,36 +14,90 @@ Language-level rules come from the [Google Go Style Guide](docs/go-style/README.
 | Projecting events into read tables | Scheduled jobs without a queue (cron) |
 | Processing asynchronous commands with retry and a dead-letter destination | Stream processing with windows and aggregations (Flink, Beam) |
 
+## Creating a service
+
+Run the catalog script from the catalog root, two levels above this folder:
+
+```sh
+python3 scripts/catalog.py new go/event-worker <destination> \
+  --set module=github.com/acme/billing-worker \
+  --set service=billing-worker \
+  --option transports=amqp,push
+```
+
+The script reads [boilerplate.json](boilerplate.json) and then:
+
+1. Copies the tree to `<destination>`, leaving out `boilerplate.json`.
+2. Removes every driver that was not selected in `transports`: its package, its tests, its `cmd/driver_<name>.go`, its `docker-compose.<name>.yml`, its line in the registry in `cmd/drivers.go` and its variables in `.env.example`.
+3. Rewrites the module path `github.com/vinnedev/boilerplates/go/event-worker` to the `module` input everywhere, sets `BROKER_DRIVER` in `.env.example` to the first selected transport, and replaces `event-worker` with the `service` input in `.env.example`, `config/`, `cmd/`, `database/` and the driver configs.
+4. Runs `go mod tidy`, `go build ./...` and `go test -short ./...` in the new project. `--skip-after` skips this step.
+
+The transport choices are `amqp`, `kafka`, `pubsub`, `push` and `sqs`, and every one of them has a driver with code and tests. `python3 scripts/catalog.py show go/event-worker` lists the inputs and the choices. Then copy `.env.example` to `.env`, run `make up` and `make migrate`, and start the worker with `make run`. The push driver also needs `PUSH_BEARER_TOKEN`, which has no value in `.env.example`. The SQS driver needs any non-empty `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` against the local emulator, as its [local development](services/broker/sqs/README.md#local-development) section explains.
+
+The READMEs are copied as they are, so links in them to a driver that was not selected, such as the transport semantics map in `services/broker` pointing at `kafka/README.md`, do not resolve in the created project: those folders are removed.
+
 ## Service tree
 
 ```
 <service>/
-├── cmd/                       bootstrap, composition and driver registry
-├── config/                    typed environment reading
-├── database/                  pool, migrations and idempotent write patterns
-│   └── migrations/
+├── cmd/                         process entry point
+│   ├── main.go                  command table: worker and migrate
+│   ├── settings.go              process settings
+│   ├── logger.go                the only slog logger
+│   ├── worker.go                composition of the worker command
+│   ├── migrate.go               migrate command
+│   ├── drivers.go               driver registry selected by BROKER_DRIVER
+│   ├── driver_amqp.go           one constructor per driver
+│   ├── driver_kafka.go
+│   ├── driver_pubsub.go
+│   ├── driver_push.go
+│   ├── driver_sqs.go
+│   ├── http.go                  liveness, readiness and the push route
+│   └── http_test.go             in-package tests of cmd
+├── config/                      typed environment reading and .env loading
+├── database/                    pool, configuration and the migration runner
+│   └── migrations/              embedded SQL migrations
 ├── services/
-│   ├── broker/                transport-agnostic contract: message, delivery, worker, router, retry
-│   │   ├── amqp/              RabbitMQ and LavinMQ adapter (reference)
-│   │   ├── kafka/             Kafka adapter
-│   │   ├── sqs/               Amazon SQS adapter
-│   │   ├── pubsub/            Google Pub/Sub adapter
-│   │   ├── push/              HTTP push bridge (Cloudflare Queues, Pub/Sub push)
-│   │   └── memory/            in-memory adapter for tests
-│   └── item/                  example domain: replace with yours
-├── tests/                     external test packages per package, container helpers
-├── docs/                      recipes, anti-patterns and the Go style index
-├── .github/workflows/         CI and deploy
-├── AGENTS.md                  rules for agents editing the service
+│   ├── broker/                  transport-agnostic contract: message, delivery, worker, router, retry
+│   │   ├── amqp/                RabbitMQ and LavinMQ driver
+│   │   ├── kafka/               Kafka driver (Apache Kafka, Redpanda, MSK, Confluent Cloud)
+│   │   ├── pubsub/              Google Cloud Pub/Sub streaming pull driver
+│   │   ├── push/                HTTP push driver (bridge such as a Cloudflare Queues consumer Worker)
+│   │   ├── sqs/                 Amazon SQS driver, standard and FIFO
+│   │   └── memory/              in-memory driver for tests
+│   └── item/                    example domain: replace with yours
+├── tests/
+│   ├── broker/                  worker, router, retry and worker config
+│   ├── item/                    example domain, unit and PostgreSQL
+│   ├── amqp/                    AMQP driver against a real broker
+│   ├── kafka/                   Kafka driver against a real broker
+│   ├── pubsub/                  Pub/Sub driver against the emulator
+│   ├── push/                    push driver over HTTP
+│   ├── sqs/                     SQS driver against ElasticMQ
+│   ├── memory/                  memory driver against the contract suite
+│   ├── database/                database config and migrations
+│   ├── config/                  environment readers
+│   ├── testbroker/              contract suite shared by every driver
+│   └── testdatabase/            PostgreSQL container helper
+├── docs/                        recipes, anti-patterns and the Go style index
+├── .github/
+│   ├── workflows/ci.yml         lint, vulnerabilities, tests and image build
+│   └── dependabot.yml           weekly updates of modules, images, compose files and actions
+├── AGENTS.md                    rules for agents editing the service
 ├── Dockerfile
-├── docker-compose.yml
+├── docker-compose.yml           PostgreSQL for local development
+├── docker-compose.<driver>.yml  one file per driver that needs a local broker: amqp, kafka, pubsub, sqs
 ├── Makefile
 ├── .env.example
 ├── .golangci.yml
-└── go.mod
+├── .dockerignore
+├── .gitignore
+├── boilerplate.json             catalog manifest, not copied into the service
+├── go.mod
+└── go.sum
 ```
 
-Only the driver the service uses goes into the final repository. The other READMEs under `services/broker/` exist here to show that switching transport touches one package and one line of the registry in `cmd/`.
+A created service keeps only the drivers it selected. A transport that is not in this tree is added by following [adding a transport](docs/new-transport.md). Switching transport touches one driver package, one `cmd/driver_<name>.go` file and one line of the registry in `cmd/drivers.go`.
 
 ## Reading order
 
@@ -99,34 +153,72 @@ An import outside this graph means the responsibility sits in the wrong package.
 
 ## Root files
 
-| File | Expected content |
+| File | Content |
 | --- | --- |
-| `go.mod` | Module `github.com/<org>/<service>`, Go version equal to the build image. Minimal direct dependencies: `pgx/v5`, `golang.org/x/sync`, the chosen driver SDK, `godotenv`, `testcontainers-go` and `go-cmp`. |
-| `Dockerfile` | Multi-stage build, static binary, minimal final image, non-root user. `EXPOSE` only the [HTTP server](cmd/README.md#http-server) port. |
-| `docker-compose.yml` | Local broker and database with healthchecks, the first migration mounted into the database, the service depending on both being healthy. Ports published on `127.0.0.1` only. |
-| `Makefile` | Targets `build`, `run`, `test` (short, with `-race`), `test-integration`, `lint`, `vet`, `vuln`, `up`, `down`. |
-| `.env.example` | Every variable from [config](config/README.md#variables) with local development values. `.env` is in `.gitignore`. |
-| `.golangci.yml` | Linters `wsl_v5`, `nlreturn`, `whitespace`, `errorlint`, `bodyclose`, `noctx`, `unconvert`, `gosec` and `govet` with `shadow` enabled, plus the standard set. Lint must end with `0 issues`. |
-| `AGENTS.md` | The rules from this base's [AGENTS.md](AGENTS.md), adapted to the service name. |
+| `go.mod` | Module path rewritten by the catalog script, Go version equal to the build image. Direct dependencies: `pgx/v5`, `golang.org/x/sync`, `godotenv`, one SDK per driver (`amqp091-go`, `franz-go`, `aws-sdk-go-v2` with `service/sqs`, `cloud.google.com/go/pubsub/v2`), and `testcontainers-go` with its `postgres` and `gcloud` modules and `go-cmp` for tests. `govulncheck` is a `tool` directive, run with `go tool govulncheck`. The catalog script's `go mod tidy` drops the SDKs of removed drivers. |
+| `Dockerfile` | Multi-stage build pinned by digest, static binary, distroless final image, non-root user, `WORKDIR /`. `APP_VERSION` is a build argument of the final stage only, so changing it does not invalidate the build cache. Exposes only the [HTTP server](cmd/README.md#http-server) port and runs `worker` by default. |
+| `docker-compose.yml` | PostgreSQL 18 for local development, pinned by digest, with a healthcheck, published on `127.0.0.1` only. The schema comes from `make migrate`, not from the container. |
+| `docker-compose.<driver>.yml` | The local broker of one driver, pinned by digest: RabbitMQ for `amqp`, `apache/kafka` for `kafka`, the Google Cloud CLI emulator for `pubsub` and ElasticMQ for `sqs`. Removed with its driver. A driver that needs no local broker, such as push, has none. |
+| `Makefile` | The [targets](#makefile) below. `up` and `down` pick up every `docker-compose*.yml` present. |
+| `.env.example` | Every variable from [config](config/README.md#variables) and the drivers with local development values. `.env` is in `.gitignore`. |
+| `.golangci.yml` | golangci-lint v2 with the standard set plus `bodyclose`, `copyloopvar`, `errorlint`, `godox`, `gosec`, `misspell`, `nlreturn`, `noctx`, `nolintlint`, `rowserrcheck`, `sqlclosecheck`, `unconvert`, `unparam`, `whitespace` and `wsl_v5`, `govet` with `shadow`, and the `gofmt` and `goimports` formatters. Lint must end with `0 issues`. |
+| `.dockerignore` | Keeps secrets, tests, Markdown, compose files and `boilerplate.json` out of the build context. |
+| `.github/workflows/ci.yml` | The [CI workflow](.github/workflows/README.md). |
+| `.github/dependabot.yml` | Weekly Dependabot updates for `gomod`, `docker` (the `Dockerfile`), `docker-compose` and `github-actions`, so pinned digests and SHAs do not go stale. |
+| `AGENTS.md` | The [rules for agents](AGENTS.md) editing the service. |
+| `boilerplate.json` | Catalog manifest: inputs, transport choices and scaffold rules. It stays in the catalog and is not copied into the service. |
 
 ```dockerfile
-FROM golang:1.26-alpine AS build
-WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 
-FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /out/worker /worker
-ENTRYPOINT ["/worker"]
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+
+COPY . .
+
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./cmd
+
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
+
+WORKDIR /
+
+COPY --from=build /out/app /app
+
+USER nonroot:nonroot
+EXPOSE 8080
+
+ENTRYPOINT ["/app"]
+CMD ["worker"]
 ```
+
+The same image runs migrations with `migrate` as the command, as a separate deploy step.
+
+### Makefile
+
+| Target | Command |
+| --- | --- |
+| `build` | `CGO_ENABLED=0 go build -trimpath -o bin/app ./cmd` |
+| `run` | `go run ./cmd worker` |
+| `migrate` | `go run ./cmd migrate` |
+| `fmt` | `golangci-lint fmt ./...` |
+| `lint` | `golangci-lint run ./...` |
+| `vuln` | `go tool govulncheck ./...`, with the version pinned by the `tool` directive in `go.mod`. |
+| `test` | `go test -race -short ./...`: unit tests, no Docker. |
+| `test-all` | `go test -race -count=1 ./...`: every test, needs Docker. |
+| `check` | `lint`, `vuln` and `test-all`. Run it before delivering. |
+| `up` | `docker compose` with every `docker-compose*.yml`, `up -d --wait`. |
+| `down` | The same files, `down --volumes`. |
 
 ## Using it with an LLM
 
-Hand over this whole folder and adapt the request below.
+Create the service first with the [catalog script](#creating-a-service), then hand the created project over and adapt the request below.
 
-> Read `README.md`, `AGENTS.md` and the READMEs in the reading order. Build the Go service **[name]** that consumes **[events]** over **[amqp | kafka | sqs | pubsub | push]** and writes to **[database]**. Follow exactly the folder tree, file names, dependency graph and contracts described. For each message type, follow `docs/new-message-type.md`. Apply `docs/go-style/` for language-level decisions. Do not write comments in code. When done, run `gofmt`, `go vet`, `golangci-lint run` and the tests with `-race`, and list which file implements each step of the path of a message.
+> Read `README.md`, `AGENTS.md` and the READMEs in the reading order. This project was created from the Go event worker template with the **[amqp | kafka | pubsub | push | sqs]** transport and already builds and passes its tests. Replace the example domain `item` with **[domain]**, which consumes **[message types]**, following `docs/new-message-type.md` for each type. Keep the folder tree, file names, dependency graph and contracts described, and keep every README in line with the code you change. Apply `docs/go-style/` for language-level decisions. Do not write comments in code. When done, run `make check` and list which file implements each step of the path of a message.
 
 ## Origin
 

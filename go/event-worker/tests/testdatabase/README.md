@@ -1,18 +1,23 @@
 # tests/testdatabase
 
-Helper package that starts PostgreSQL with `testcontainers-go`, applies `database.ApplyMigrations` and returns a `*pgxpool.Pool`. It is the only place where tests create a database.
+Helper package that starts PostgreSQL with `testcontainers-go` and returns a `*pgxpool.Pool`. It is the only place where tests create a database.
+
+| Function | Use |
+| --- | --- |
+| `Start(t)` | Database with `database.ApplyMigrations` already applied. What domain tests use. |
+| `StartEmpty(t)` | Database without the schema, for tests of the migrations themselves. |
 
 ```go
-func Start(t *testing.T) *pgxpool.Pool {
+func StartEmpty(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
 	if testing.Short() {
-		t.Skip("integration test")
+		t.Skip("integration test: needs Docker")
 	}
 
 	ctx := t.Context()
 
-	container, err := postgres.Run(ctx, "postgres:17-alpine",
+	container, err := postgres.Run(ctx, image,
 		postgres.WithDatabase("app"),
 		postgres.WithUsername("app"),
 		postgres.WithPassword("app"),
@@ -36,16 +41,20 @@ func Start(t *testing.T) *pgxpool.Pool {
 
 	t.Cleanup(pool.Close)
 
-	if err := database.ApplyMigrations(ctx, pool); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-
 	return pool
 }
 ```
 
 1. `t.Helper()` first, `t.Fatalf` with context on any setup failure ([error handling in test helpers](https://google.github.io/styleguide/go/best-practices#error-handling-in-test-helpers)).
-2. Cleanup is registered with `t.Cleanup`, never left to the caller.
+2. Cleanup is registered with `t.Cleanup`, never left to the caller. `CleanupContainer` is called before the error check, so a container that started and then failed is still removed.
 3. The schema comes from the real migrations, never from a copy inside the test, so tests fail when a migration breaks. `sync-service` kept a hand-written schema string here, which drifts from production.
+4. The image is a constant in this package, pinned by tag and digest, and matches `docker-compose.yml` exactly:
 
-Back to [tests](../README.md#integration). Used by [tests/item](../item/README.md).
+```go
+const image = "postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+```
+
+Dependabot updates the compose file but not this constant, so change both in the same commit.
+5. The connection string sets `sslmode=disable` explicitly, the same rule [database `Validate`](../../database/README.md#configgo) enforces for `DATABASE_URL`.
+
+Back to [tests](../README.md#integration). Used by [tests/item](../item/README.md) and `tests/database`.

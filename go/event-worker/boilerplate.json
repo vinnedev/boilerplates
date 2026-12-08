@@ -1,0 +1,168 @@
+{
+  "$schema": "../../schema/boilerplate.schema.json",
+  "id": "go/event-worker",
+  "name": "Go event worker",
+  "summary": "A Go service that consumes messages from a broker, applies a domain rule idempotently and persists the result in PostgreSQL, with the transport behind a driver.",
+  "language": "go",
+  "runtime": "go1.27.4",
+  "kind": "event-worker",
+  "maturity": "experimental",
+  "use_when": [
+    "Work arrives as messages or events from a queue, a topic or a push subscription.",
+    "The service keeps local state in sync with facts owned by another system.",
+    "Processing can be retried, so handlers must be idempotent and failures need a dead-letter destination.",
+    "The transport may change or more than one transport must be supported by the same binary."
+  ],
+  "avoid_when": [
+    "Callers wait for the result in the same request: use an HTTP API boilerplate.",
+    "The job runs on a schedule with no message source: use a cron or batch job.",
+    "The workload is stream analytics with windowing or joins: use a stream processing framework."
+  ],
+  "signals": [
+    "consumer", "worker", "queue", "topic", "event", "message", "broker", "sync", "async", "webhook fan-in",
+    "amqp", "rabbitmq", "lavinmq", "kafka", "redpanda", "sqs", "pubsub", "cloudflare queues", "dead letter", "retry", "idempotent"
+  ],
+  "stack": {
+    "language": "Go 1.27.4, standard library first",
+    "database": "PostgreSQL through pgx v5 (pgxpool), embedded SQL migrations",
+    "messaging": "Transport-agnostic contract in services/broker with one driver package per transport",
+    "logging": "log/slog JSON handler",
+    "http": "net/http for readiness, liveness and the push driver",
+    "tests": "testing, go-cmp, testcontainers-go",
+    "lint": "golangci-lint v2 with gosec, plus govulncheck",
+    "container": "Multi-stage build to distroless static, non-root"
+  },
+  "docs": {
+    "guide": "README.md",
+    "agent_rules": "AGENTS.md",
+    "recipes": ["docs/new-message-type.md", "docs/new-transport.md", "docs/anti-patterns.md"]
+  },
+  "inputs": [
+    {
+      "name": "module",
+      "prompt": "Go module path of the new service",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._~-]*(/[a-zA-Z0-9._~-]+)+$",
+      "example": "github.com/acme/billing-worker"
+    },
+    {
+      "name": "service",
+      "prompt": "Service name in kebab-case, used in logs, consumer tags and the database application name",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "example": "billing-worker"
+    }
+  ],
+  "options": [
+    {
+      "name": "transports",
+      "prompt": "Which transports deliver messages to this service?",
+      "multiple": true,
+      "default": ["amqp"],
+      "choices": [
+        {
+          "value": "amqp",
+          "label": "AMQP 0.9.1 (RabbitMQ, LavinMQ)",
+          "hint": "Queues with routing through exchanges, per-message retry delay and a dead-letter queue.",
+          "paths": ["services/broker/amqp", "tests/amqp", "cmd/driver_amqp.go", "docker-compose.amqp.yml"],
+          "lines": [{ "file": "cmd/drivers.go", "contains": "\"amqp\":" }],
+          "env_prefixes": ["AMQP_"]
+        },
+        {
+          "value": "kafka",
+          "label": "Kafka (Apache Kafka, Redpanda, Amazon MSK, Confluent Cloud)",
+          "hint": "Partitioned topics consumed by a group, with offsets committed only up to the last contiguous settled message, a retry topic and a dead-letter topic.",
+          "paths": ["services/broker/kafka", "tests/kafka", "cmd/driver_kafka.go", "docker-compose.kafka.yml"],
+          "lines": [{ "file": "cmd/drivers.go", "contains": "\"kafka\":" }],
+          "env_prefixes": ["KAFKA_"]
+        },
+        {
+          "value": "pubsub",
+          "label": "Google Cloud Pub/Sub (pull)",
+          "hint": "Streaming pull with flow control, retry delay from the subscription retry policy and an explicit dead-letter topic.",
+          "paths": ["services/broker/pubsub", "tests/pubsub", "cmd/driver_pubsub.go", "docker-compose.pubsub.yml"],
+          "lines": [{ "file": "cmd/drivers.go", "contains": "\"pubsub\":" }],
+          "env_prefixes": ["PUBSUB_"]
+        },
+        {
+          "value": "push",
+          "label": "HTTP push through a bridge (Cloudflare Queues consumer Worker)",
+          "hint": "A bridge you own posts each message with a bearer token and maps the status code to ack, retry or dead-letter. Pub/Sub push does not speak this protocol without an adapter: choose the pull driver.",
+          "paths": ["services/broker/push", "tests/push", "cmd/driver_push.go"],
+          "lines": [{ "file": "cmd/drivers.go", "contains": "\"push\":" }],
+          "env_prefixes": ["PUSH_"]
+        },
+        {
+          "value": "sqs",
+          "label": "Amazon SQS (standard and FIFO queues)",
+          "hint": "Pull with long polling, retry delay through the visibility timeout, receive count as the attempt and an explicit dead-letter queue.",
+          "paths": ["services/broker/sqs", "tests/sqs", "cmd/driver_sqs.go", "docker-compose.sqs.yml"],
+          "lines": [{ "file": "cmd/drivers.go", "contains": "\"sqs\":" }],
+          "env_prefixes": ["SQS_"]
+        }
+      ]
+    }
+  ],
+  "discovery": [
+    {
+      "id": "message_types",
+      "ask": "Which message types will the service consume, and what does each payload carry?",
+      "why": "Each type becomes one route, one DTO with validation and one service method.",
+      "read": "docs/new-message-type.md"
+    },
+    {
+      "id": "idempotency",
+      "ask": "For each message type, what makes a redelivery safe: a version or timestamp on the aggregate, a natural key, or neither?",
+      "why": "It selects the write pattern: version-guarded upsert, insert with a natural key, or an inbox table.",
+      "read": "database/README.md"
+    },
+    {
+      "id": "ordering",
+      "ask": "Must messages for the same entity be processed in order?",
+      "why": "Ordering limits concurrency and decides the partition, group or ordering key of the transport.",
+      "read": "services/broker/README.md"
+    },
+    {
+      "id": "throughput",
+      "ask": "What is the expected message rate at peak, and how long may one message take?",
+      "why": "It sets worker concurrency, the handler timeout, the database pool size and the fetch limit of the driver.",
+      "read": "config/README.md"
+    },
+    {
+      "id": "failure_policy",
+      "ask": "How many attempts and how much delay are acceptable before a message is dead-lettered, and who reprocesses dead letters?",
+      "why": "It sets the retry policy and tells whether the dead-letter destination needs a consumer or an alert.",
+      "read": "services/broker/README.md"
+    },
+    {
+      "id": "database_ownership",
+      "ask": "Does this service own its database schema, or does it write to a database owned by another service?",
+      "why": "An owned schema keeps the migrations folder. A foreign schema removes it and tests use the owner's schema.",
+      "read": "database/README.md"
+    },
+    {
+      "id": "outbound",
+      "ask": "Does processing a message call external systems or publish new events?",
+      "why": "External calls need their own timeout and an injected client. Published events need the outbox pattern.",
+      "read": "services/README.md"
+    },
+    {
+      "id": "deployment",
+      "ask": "Where does it run (Kubernetes, Cloud Run, Cloudflare Containers, ECS) and does the platform probe an HTTP port?",
+      "why": "It decides the readiness route, the termination grace period and whether the standby mode is used.",
+      "read": "cmd/README.md"
+    }
+  ],
+  "scaffold": {
+    "exclude": ["boilerplate.json"],
+    "replace": [
+      { "from": "github.com/vinnedev/boilerplates/go/event-worker", "to": "{module}" },
+      { "from": "BROKER_DRIVER=amqp", "to": "BROKER_DRIVER={transports}", "files": [".env.example"] },
+      { "from": "event-worker", "to": "{service}", "files": [".env.example", "config/*.go", "cmd/*.go", "database/*.go", "services/broker/*/config.go"] }
+    ],
+    "env_example": ".env.example",
+    "after": [
+      ["go", "mod", "tidy"],
+      ["go", "build", "./..."],
+      ["go", "test", "-short", "./..."]
+    ]
+  }
+}

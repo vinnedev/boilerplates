@@ -1,0 +1,9 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+**/*.md
+tests
+docker-compose*.yml
+boilerplate.json

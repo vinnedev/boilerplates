@@ -64,6 +64,12 @@ Error strings are lowercase without punctuation ([error strings](https://google.
 ```go
 const MessageTypeSynced = "item.synced"
 
+const (
+	maxIDLength   = 128
+	maxNameLength = 200
+	maxClockSkew  = 5 * time.Minute
+)
+
 type SyncMessage struct {
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
@@ -75,11 +81,15 @@ func (m SyncMessage) ToItem() (Item, error) {
 	id := strings.TrimSpace(m.ID)
 	name := strings.TrimSpace(m.Name)
 
-	if id == "" {
-		return Item{}, fmt.Errorf("%w: id is required", ErrInvalidItem)
+	if id == "" || len(id) > maxIDLength {
+		return Item{}, fmt.Errorf("%w: id must have 1 to %d bytes", ErrInvalidItem, maxIDLength)
 	}
 
-	if name == "" || len(name) > maxNameLength {
+	if strings.ContainsFunc(id, unicode.IsControl) || strings.ContainsFunc(name, unicode.IsControl) {
+		return Item{}, fmt.Errorf("%w: id and name must not contain control characters", ErrInvalidItem)
+	}
+
+	if name == "" || utf8.RuneCountInString(name) > maxNameLength {
 		return Item{}, fmt.Errorf("%w: name must have 1 to %d characters", ErrInvalidItem, maxNameLength)
 	}
 
@@ -89,6 +99,10 @@ func (m SyncMessage) ToItem() (Item, error) {
 
 	if m.UpdatedAt.IsZero() {
 		return Item{}, fmt.Errorf("%w: updated_at is required", ErrInvalidItem)
+	}
+
+	if time.Until(m.UpdatedAt) > maxClockSkew {
+		return Item{}, fmt.Errorf("%w: updated_at is more than %s in the future", ErrInvalidItem, maxClockSkew)
 	}
 
 	return Item{
@@ -102,8 +116,10 @@ func (m SyncMessage) ToItem() (Item, error) {
 
 1. The DTO mirrors the `data` field of the [envelope](../broker/README.md#router-and-envelope) with `snake_case` JSON tags. JSON decoding happens in `broker.JSONRoute`, and a decoding error is already permanent.
 2. Validation is the system boundary: every rule that makes the payload unusable returns `ErrInvalidItem` wrapped with the field that failed.
-3. When a producer sends an identifier as either a number or a string, declare the field as `json.Number` or a small type with `UnmarshalJSON`. Do not decode into `map[string]any`, as `sync-service` did.
-4. One DTO per message type and version: `item.synced.v2` gets `SyncMessageV2` and its own `ToItem`.
+3. Each limit protects something downstream. The id is a primary key and a log value, so it is capped at 128 bytes. Control characters in the id or the name could forge log lines or break the consumers of the table, so they are rejected. The name limit counts characters with `utf8.RuneCountInString`, so a name in a non-Latin script is not cut short by its byte length.
+4. `updated_at` more than `maxClockSkew` (5 minutes) in the future is rejected. The repository upserts with a [version guard](../../database/README.md#idempotent-writes) on `updated_at`, so a forged or badly skewed far-future timestamp would win against every later update and freeze the record. The tolerance absorbs ordinary clock drift between the producer and the worker.
+5. When a producer sends an identifier as either a number or a string, declare the field as `json.Number` or a small type with `UnmarshalJSON`. Do not decode into `map[string]any`, as `sync-service` did.
+6. One DTO per message type and version: `item.synced.v2` gets `SyncMessageV2` and its own `ToItem`.
 
 ## repository.go
 

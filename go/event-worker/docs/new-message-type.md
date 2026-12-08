@@ -23,7 +23,7 @@ Use the table in [database](../database/README.md#idempotent-writes). An order p
 
 ## 3. Write the migration
 
-Add `database/migrations/NNNN_create_orders.up.sql` and `.down.sql`, following the [migration rules](../database/README.md#migrations).
+Add `database/migrations/NNNN_create_orders.up.sql` and `.down.sql`, following the [migration rules](../database/README.md#migrations), and apply it locally with `make migrate`.
 
 ## 4. Create the domain package
 
@@ -39,7 +39,7 @@ Create `services/order/` with the five files described in [services/item](../ser
 
 ## 5. Wire it in cmd
 
-Add the service, one route and one classifier in [cmd](../cmd/README.md#composition-order):
+Add the service, one route and one classifier in `runWorker`, in `cmd/worker.go` ([composition order](../cmd/README.md#composition-order)). A handler that needs the envelope `id`, for the inbox pattern, uses `broker.EnvelopeRoute` instead of `broker.JSONRoute`:
 
 ```go
 orders := order.NewService(order.NewPostgresRepository(pool), logger)
@@ -49,7 +49,7 @@ router := broker.NewRouter(map[string]broker.Route{
 	order.MessageTypePlaced: broker.JSONRoute(orders.Place),
 })
 
-worker, err := broker.NewWorker(subscriber, router.Handle, workerConfig, logger, item.IsPermanent, order.IsPermanent)
+worker, err := broker.NewWorker(source, router.Handle, workerConfig, logger, item.IsPermanent, order.IsPermanent)
 ```
 
 ## 6. Route the messages to the worker
@@ -66,4 +66,4 @@ Copy [tests/item](../tests/item/README.md) to `tests/order/` and adapt: every in
 - [ ] A duplicate delivery produces no second effect and no error.
 - [ ] An invalid payload is dead-lettered on the first attempt.
 - [ ] A database outage is retried, then dead-lettered after `RETRY_MAX_ATTEMPTS`.
-- [ ] Lint reports `0 issues` and tests pass with `-race`.
+- [ ] `make check` passes: lint with `0 issues`, `govulncheck` clean and every test green with `-race`.

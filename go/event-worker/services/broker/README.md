@@ -5,11 +5,11 @@ Transport-agnostic messaging contract and the worker that runs it. Nothing here 
 | File | Responsibility |
 | --- | --- |
 | `broker.go` | `Message` and `Handler` types, `Delivery`, `Subscriber` and `Publisher` interfaces. |
-| `errors.go` | Sentinels (`ErrPermanent` and its derivatives) and the `Classifier` type. |
+| `errors.go` | Sentinels, the `permanentError` type whose `Is` reports `ErrPermanent`, and the `Classifier` type. |
 | `retry.go` | `RetryPolicy` with exponential backoff and jitter. |
-| `router.go` | `Envelope`, `Router`, `JSONRoute` and `Encode`. |
-| `worker.go` | `Worker`: bounded concurrency, timeouts, panic recovery and the settle decision. |
-| `config.go` | `WorkerConfig`, `DefaultWorkerConfig()` and `Validate()`. |
+| `router.go` | `Envelope`, `Route`, `Router`, `JSONRoute`, `EnvelopeRoute` and `Encode`. |
+| `worker.go` | `Worker`: bounded concurrency, timeouts, panic recovery, the settle decision and one log line per message. |
+| `config.go` | `WorkerConfig`, `DefaultWorkerConfig()` and `Validate()`, with the `RetryPolicy` defaults from `retry.go`. |
 
 Subpackages: [amqp](amqp/README.md), [kafka](kafka/README.md), [sqs](sqs/README.md), [pubsub](pubsub/README.md), [push](push/README.md) and [memory](memory/README.md). Back to [services](../README.md) or to the [base README](../../README.md).
 
@@ -63,6 +63,13 @@ These interfaces live with the producer because the package exists to define a p
 4. Keep the connection open after returning, until `Close()`, so in-flight deliveries can still settle.
 5. Fetch no more than the worker can process (prefetch, batch size, flow control).
 
+Besides `Subscribe`, every driver exposes two methods that `cmd` requires through its `subscriber` interface in [cmd/drivers.go](../../cmd/README.md#driversgo):
+
+| Method | Contract |
+| --- | --- |
+| `Ping(ctx) error` | Reports whether the transport can deliver now. The readiness route calls it at most once every 2 seconds and shares the result between probes. |
+| `Close() error` | Releases the connection after `worker.Run` returned and every delivery settled. Safe to call when nothing was opened. |
+
 ### Delivery
 
 | Method | Required effect |
@@ -77,16 +84,31 @@ If `Retry` or `DeadLetter` cannot confirm the destination, the driver returns th
 
 ```go
 var (
-	ErrPermanent         = errors.New("permanent failure")
-	ErrMalformedEnvelope = fmt.Errorf("malformed envelope: %w", ErrPermanent)
-	ErrUnknownType       = fmt.Errorf("unknown message type: %w", ErrPermanent)
-	ErrInvalidPayload    = fmt.Errorf("invalid payload: %w", ErrPermanent)
-	ErrHandlerPanic      = errors.New("handler panic")
-	ErrInvalidConfig     = errors.New("invalid worker config")
+	ErrPermanent     = errors.New("permanent failure")
+	ErrHandlerPanic  = errors.New("handler panic")
+	ErrInvalidConfig = errors.New("invalid worker config")
+)
+
+var (
+	ErrMalformedEnvelope error = permanentError("malformed envelope")
+	ErrUnknownType       error = permanentError("unknown message type")
+	ErrInvalidPayload    error = permanentError("invalid payload")
 )
 
 type Classifier func(error) bool
+
+type permanentError string
+
+func (e permanentError) Error() string {
+	return string(e)
+}
+
+func (e permanentError) Is(target error) bool {
+	return target == ErrPermanent
+}
 ```
+
+The router sentinels are values of a small error type whose `Is` method reports `ErrPermanent`, so `errors.Is(ErrUnknownType, ErrPermanent)` is true while each sentinel keeps a short message of its own. A new permanent sentinel of this package is one more `permanentError` value.
 
 Errors carry structure so callers use `errors.Is` instead of matching strings ([error structure](https://google.github.io/styleguide/go/best-practices#error-structure)). When wrapping a sentinel with a cause, the sentinel goes first, `fmt.Errorf("%w: %w", ErrMalformedEnvelope, err)`, as in [sentinel error placement](https://google.github.io/styleguide/go/best-practices#sentinel-error-placement).
 
@@ -146,11 +168,14 @@ Every message body is a JSON envelope. It works the same on every transport beca
 | `data` | Type payload, decoded by the domain DTO. Unknown fields are ignored to allow compatible evolution. |
 
 ```go
-type Route func(ctx context.Context, data json.RawMessage) error
-
-type Router struct {
-	routes map[string]Route
+type Envelope struct {
+	ID         string          `json:"id"`
+	Type       string          `json:"type"`
+	OccurredAt time.Time       `json:"occurred_at"`
+	Data       json.RawMessage `json:"data"`
 }
+
+type Route func(ctx context.Context, envelope Envelope) error
 
 func (r *Router) Handle(ctx context.Context, message Message) error {
 	var envelope Envelope
@@ -161,28 +186,42 @@ func (r *Router) Handle(ctx context.Context, message Message) error {
 
 	route, ok := r.routes[envelope.Type]
 	if !ok {
-		return fmt.Errorf("%w: %q", ErrUnknownType, envelope.Type)
+		return fmt.Errorf("%w: %.64q", ErrUnknownType, envelope.Type)
 	}
 
-	return route(ctx, envelope.Data)
+	return route(ctx, envelope)
 }
 
 func JSONRoute[T any](handle func(ctx context.Context, payload T) error) Route {
-	return func(ctx context.Context, data json.RawMessage) error {
+	return EnvelopeRoute(func(ctx context.Context, _ Envelope, payload T) error {
+		return handle(ctx, payload)
+	})
+}
+
+func EnvelopeRoute[T any](handle func(ctx context.Context, envelope Envelope, payload T) error) Route {
+	return func(ctx context.Context, envelope Envelope) error {
 		var payload T
 
-		if err := json.Unmarshal(data, &payload); err != nil {
+		if err := json.Unmarshal(envelope.Data, &payload); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidPayload, err)
 		}
 
-		return handle(ctx, payload)
+		return handle(ctx, envelope, payload)
 	}
 }
 ```
 
-`JSONRoute` binds a service method with the signature `func(context.Context, <DTO>) error` directly to a message type, so `cmd` writes no adapter function per type. The type parameter removes one identical adapter per message type, which is the kind of real need the [generics](https://google.github.io/styleguide/go/decisions#generics) decision asks for.
+A `Route` receives the whole decoded `Envelope`. `JSONRoute` binds a service method with the signature `func(context.Context, <DTO>) error` directly to a message type, so `cmd` writes no adapter function per type. The type parameter removes one identical adapter per message type, which is the kind of real need the [generics](https://google.github.io/styleguide/go/decisions#generics) decision asks for.
 
-When a domain needs the envelope `id` (inbox pattern), the route receives the whole envelope: add `EnvelopeRoute[T]` with the signature `func(ctx, Envelope, T) error` instead of widening `Message`.
+`EnvelopeRoute` is for a domain that also needs the envelope, such as its `id` for the inbox pattern: the handler signature is `func(context.Context, Envelope, <DTO>) error`, and `Message` stays unchanged.
+
+An envelope that is not valid JSON, or whose `occurred_at` is not RFC 3339, fails with `ErrMalformedEnvelope`. A missing or unregistered `type` fails with `ErrUnknownType`, quoting at most 64 characters of it. Both are permanent, as is `ErrInvalidPayload`.
+
+`Encode(messageType, data)` builds the body a producer or a test publishes: it marshals `data`, wraps it in an envelope with a random version 4 UUID as `id` and the current UTC time as `occurred_at`, and returns the JSON bytes.
+
+```go
+body, err := broker.Encode(item.MessageTypeSynced, item.SyncMessage{ID: "sku-1", Name: "Mug", PriceCents: 4990, UpdatedAt: updatedAt})
+```
 
 ## Worker
 
@@ -195,7 +234,11 @@ func (w *Worker) Run(ctx context.Context) error {
 	group.Go(func() error {
 		defer close(deliveries)
 
-		return w.subscriber.Subscribe(groupCtx, deliveries)
+		if err := w.subscriber.Subscribe(groupCtx, deliveries); err != nil {
+			return fmt.Errorf("subscribe: %w", err)
+		}
+
+		return nil
 	})
 
 	for range w.config.Concurrency {
@@ -216,16 +259,34 @@ func (w *Worker) Run(ctx context.Context) error {
 2. `context.WithoutCancel` keeps in-flight processing alive after `SIGTERM`, while the handler and settle timeouts still apply.
 3. The handler runs under `context.WithTimeout(ctx, HandlerTimeout)` and a `recover` that turns a panic into `ErrHandlerPanic`, treated as a transient failure.
 4. Every goroutine belongs to the `errgroup` and ends when the channel closes, so its lifetime is obvious ([goroutine lifetimes](https://google.github.io/styleguide/go/decisions#goroutine-lifetimes)).
-5. One log line per message with `event`, `message_id`, `attempt`, `outcome`, `duration_ms` and, when present, `error`. Never the body: `sync-service` moved from logging payloads with emojis to `event=<name> result=<outcome>` lines, and this base keeps that discipline as structured fields. `dead_lettered` is logged at `error` level. Handlers return errors and never log them, so each failure is logged once ([logging errors](https://google.github.io/styleguide/go/best-practices#logging-errors)).
+5. A fatal `Subscribe` error ends `Run` with `subscribe: <cause>`, after the workers finish what they already received.
+6. One log line per message with `message_id`, `attempt`, `outcome`, `duration_ms` and, when present, `error`, capped like the dead-letter reason. Never the body: `sync-service` moved from logging payloads with emojis to `event=<name> result=<outcome>` lines, and this base keeps that discipline as structured fields. Handlers return errors and never log them, so each failure is logged once ([logging errors](https://google.github.io/styleguide/go/best-practices#logging-errors)).
+
+| Log message | Level | When |
+| --- | --- | --- |
+| `message processed` | `info` | Outcome `acked` or `retried`. |
+| `message dead-lettered` | `error` | Outcome `dead_lettered`. |
+| `message settlement failed` | `error` | `Ack`, `Retry` or `DeadLetter` returned an error. Adds `settle_error`. |
+
+| Field | Content |
+| --- | --- |
+| `message_id` | `Message.ID` of the transport. |
+| `attempt` | `Message.Attempt`. |
+| `outcome` | `acked`, `retried` or `dead_lettered`. |
+| `duration_ms` | Handler and settlement time in milliseconds. |
+| `error` | Handler error text, when there is one, through `reason`: at most 512 bytes. |
+| `settle_error` | Settlement error text, through `reason`: at most 512 bytes. |
 
 ### Settle decision
 
 | Handler result | Condition | Action | `outcome` |
 | --- | --- | --- | --- |
 | `nil` | always | `Ack` | `acked` |
-| error | `errors.Is(err, ErrPermanent)` or any `Classifier` returns `true` | `DeadLetter(err.Error())` | `dead_lettered` |
-| error | `Retry.Exhausted(message.Attempt)` | `DeadLetter("retries exhausted: " + err.Error())` | `dead_lettered` |
+| error | `errors.Is(err, ErrPermanent)` or any `Classifier` returns `true` | `DeadLetter(reason(err.Error()))` | `dead_lettered` |
+| error | `Retry.Exhausted(message.Attempt)` | `DeadLetter(reason("retries exhausted: " + err.Error()))` | `dead_lettered` |
 | error | anything else, including timeout and panic | `Retry(Retry.Delay(message.Attempt))` | `retried` |
+
+`reason` caps the dead-letter reason at 512 bytes and drops a multi-byte character cut in half, so a long wrapped error never produces an oversized header. The `error` and `settle_error` log attributes go through the same cap, so an error that quotes a large payload cannot flood the logs. Settlement runs under `context.WithTimeout(ctx, SettleTimeout)`.
 
 Logical success (duplicate, stale version) never reaches this table as an error: the domain service turns it into `nil`, as shown in [item/service.go](../item/README.md#servicego).
 
@@ -235,15 +296,29 @@ When the service exports metrics, the worker is the only place that records them
 
 ## config.go
 
-`DefaultWorkerConfig()` reads `WORKER_CONCURRENCY`, `WORKER_HANDLER_TIMEOUT`, `WORKER_SETTLE_TIMEOUT`, `RETRY_MAX_ATTEMPTS`, `RETRY_BASE_DELAY` and `RETRY_MAX_DELAY`, described in [config](../../config/README.md#variables). `Validate()` requires positive concurrency and timeouts, `MaxAttempts >= 1` and `MaxDelay >= BaseDelay`.
+```go
+type WorkerConfig struct {
+	Concurrency    int
+	HandlerTimeout time.Duration
+	SettleTimeout  time.Duration
+	Retry          RetryPolicy
+}
+```
+
+`DefaultWorkerConfig()` reads `WORKER_CONCURRENCY` (default `4`), `WORKER_HANDLER_TIMEOUT` (`30s`), `WORKER_SETTLE_TIMEOUT` (`10s`), `RETRY_MAX_ATTEMPTS` (`4`), `RETRY_BASE_DELAY` (`1s`) and `RETRY_MAX_DELAY` (`30s`), described in [config](../../config/README.md#variables). The retry defaults come from `DefaultRetryPolicy()`. A malformed value is an error. `Validate()`, called by `NewWorker`, requires positive concurrency and timeouts, `MaxAttempts >= 1`, a positive `BaseDelay` and `MaxDelay >= BaseDelay`, and wraps `ErrInvalidConfig`.
+
+`cmd` sets the shutdown grace of the HTTP server to `HandlerTimeout + SettleTimeout`, the longest time one in-flight message can still take.
 
 ## Transport semantics map
 
+Every column describes the driver code in this template. Each driver README holds the details and the limits.
+
 | Operation | [AMQP](amqp/README.md) | [Kafka](kafka/README.md) | [SQS](sqs/README.md) | [Pub/Sub](pubsub/README.md) | [Push](push/README.md) |
 | --- | --- | --- | --- | --- | --- |
-| `Ack` | `basic.ack` | Mark the offset, committing only contiguous offsets | `DeleteMessage` | `msg.Ack()` | `202` response |
-| `Retry(delay)` | Publish to `<queue>.retry` with an expiration, then ack the original | Produce to `<topic>.retry` with a release time, then mark the original | `ChangeMessageVisibility` with the delay | `msg.Nack()`, with the delay set by the subscription retry policy | `503` with `Retry-After` |
-| `DeadLetter` | Publish to `<queue>.dlq` with confirms, then ack the original | Produce to `<topic>.dlq`, then mark the original | `SendMessage` to the DLQ, then `DeleteMessage` | Publish to the DLQ topic, then `msg.Ack()` | `422`, and the bridge dead-letters |
-| `Attempt` | `x-attempt` header | `x-attempt` header | `ApproximateReceiveCount` attribute | `msg.DeliveryAttempt`, with a dead letter policy enabled | Attempt header set by the bridge |
-| Fetch limit | `basic.qos` prefetch | Fetch size and partition pause | `MaxNumberOfMessages` up to 10 per call | `ReceiveSettings.MaxOutstandingMessages` | Request waits for a free worker, then `503` |
-| Ordering | Per queue, with a single consumer | Per partition, by key | Per `MessageGroupId` in FIFO queues | Per ordering key, with ordering enabled on the subscription | Whatever the bridge guarantees |
+| `Ack` | `basic.ack` | Mark the offset, committing only up to the lowest unfinished offset | `DeleteMessage` | `msg.AckWithResult()`, waiting for the result | `202` response |
+| `Retry(delay)` | Mandatory publish to `<queue>.retry` with an expiration, then ack the original | Produce to `<topic>.retry` with `x-not-before`, then mark the original | `ChangeMessageVisibility` with the delay in whole seconds | `msg.NackWithResult()`. The delay is ignored: the subscription retry policy sets it | `503` with `Retry-After` |
+| `DeadLetter` | Mandatory publish to `<queue>.dlq` with confirms, then ack the original | Produce to `<topic>.dlq`, then mark the original | `SendMessage` to the DLQ, then `DeleteMessage` | Publish to the DLQ topic, wait for the result, then ack | `422`, and the bridge dead-letters |
+| Unconfirmed `Retry` or `DeadLetter` | Pause `AMQP_RECONNECT_DELAY`, then nack with requeue | Offset stays unfinished, the record is handed out again after `KAFKA_RECONNECT_DELAY` | Visibility set to `SQS_DEAD_LETTER_BACKOFF` | Nack | Not applicable: the bridge owns it |
+| `Attempt` | `x-attempt` header | `x-attempt` header of a retry topic record, 1 on the main topic | `ApproximateReceiveCount` attribute | `msg.DeliveryAttempt`, only with a dead letter policy on the subscription, otherwise 1 | `X-Attempt` header set by the bridge |
+| Fetch limit | `basic.qos` prefetch | `KAFKA_MAX_IN_FLIGHT` slots | `MaxNumberOfMessages` up to 10 and up to `WORKER_CONCURRENCY`, 1 on FIFO | `ReceiveSettings.MaxOutstandingMessages` | Request waits up to `PUSH_WAIT_TIMEOUT` for a free worker, then `503` |
+| Ordering | Per queue, with a single consumer | Per partition, one in-flight message per key | Per `MessageGroupId` in FIFO queues | Per ordering key, with ordering enabled on the subscription | Whatever the bridge guarantees |

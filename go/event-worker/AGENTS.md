@@ -12,4 +12,5 @@ Read the [README](README.md) and follow its reading order before creating or cha
 8. Do not write comments in code: no explanatory `//`, no `TODO`, no `FIXME`, no commented-out code. Compiler directives such as `//go:embed` are the only exception.
 9. Use early returns and lookup tables. Separate each logical step of a function with a blank line.
 10. Follow [docs/go-style](docs/go-style/README.md) for naming, errors, interfaces and tests, with the [house rules](docs/go-style/README.md#house-rules) taking precedence.
-11. Before delivering, run `gofmt -l .`, `go vet ./...`, `golangci-lint run ./...`, `go test -race -short ./...` and the integration tests. Lint with `0 issues` is mandatory.
+11. Before delivering, run `make check`, which runs `golangci-lint run ./...`, `go tool govulncheck ./...` and `go test -race -count=1 ./...` (integration tests need Docker). `make fmt` applies the formatters and `make test` runs the unit tests alone with `go test -race -short ./...`. Lint with `0 issues` is mandatory.
+12. Prefer the standard library. Add a module only when the standard library has no reasonable answer, and only at its latest stable version. Keep `govulncheck` clean, and upgrade with `go get -u -t ./... && go mod tidy`.

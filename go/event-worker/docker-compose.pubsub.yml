@@ -1,0 +1,31 @@
+services:
+  pubsub:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-emulators@sha256:17b4e7f940db19984c051a321c32f57bf679cb7148835fd16ddc7ce2908a70d8
+    command: ["gcloud", "beta", "emulators", "pubsub", "start", "--host-port=0.0.0.0:8085", "--project=local-project"]
+    ports:
+      - "127.0.0.1:8085:8085"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8085/"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  pubsub-init:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-emulators@sha256:17b4e7f940db19984c051a321c32f57bf679cb7148835fd16ddc7ce2908a70d8
+    depends_on:
+      pubsub:
+        condition: service_healthy
+    environment:
+      BASE_URL: http://pubsub:8085/v1/projects/local-project
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        put() {
+          status=$$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json' -d "$$2" "$$BASE_URL/$$1")
+          [ "$$status" = 200 ] || [ "$$status" = 409 ]
+        }
+        put topics/events '{}'
+        put topics/events-dlq '{}'
+        put subscriptions/events-dlq-reader '{"topic":"projects/local-project/topics/events-dlq"}'
+        put subscriptions/events-worker '{"topic":"projects/local-project/topics/events","ackDeadlineSeconds":60,"retryPolicy":{"minimumBackoff":"1s","maximumBackoff":"30s"},"deadLetterPolicy":{"deadLetterTopic":"projects/local-project/topics/events-dlq","maxDeliveryAttempts":10}}'
+    restart: "no"

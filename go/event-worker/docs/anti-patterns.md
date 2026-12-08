@@ -36,7 +36,7 @@ Back to [docs](README.md).
 | Anti-pattern | Where it was seen | Do instead |
 | --- | --- | --- |
 | The same 148-line `logger.go` with its own `Logger` interface copied into four packages. | `database/`, `services/lavinmq/`, `services/user/`, `services/transcription/` | One `*slog.Logger` injected by `cmd`. |
-| `cmd/main.go` holding composition, the HTTP server, readiness, bearer authentication, event validation and per-type adapters in one file. | `cmd/main.go` | `main.go` for composition, `drivers.go` for the registry, `http.go` for the server, the push driver for event intake. |
+| `cmd/main.go` holding composition, the HTTP server, readiness, bearer authentication, event validation and per-type adapters in one file. | `cmd/main.go` | `main.go` for the command table, `worker.go` for composition, `drivers.go` for the registry, `http.go` for the server, the push driver for event intake. |
 | The messaging package named after one product (`lavinmq`) and exposing its SDK types (`amqp.Delivery`) to `cmd`. | `services/lavinmq/` | The agnostic [broker](../services/broker/README.md) contract with drivers underneath. |
 | A mock exported from production code. | `services/transcription/http_client.go`, `MockHTTPClient` | Fakes live in test packages ([interfaces](https://google.github.io/styleguide/go/decisions#interfaces)). |
 | Payload decoded into `map[string]interface{}` and fields pulled out by hand with type switches. | `services/user/message.go`, `services/transcription/message.go` | A typed DTO with JSON tags and `ToEntity()` validation. See [message.go](../services/item/README.md#messagego). |

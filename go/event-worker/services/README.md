@@ -4,7 +4,7 @@ Every package with behavior lives here, in two kinds that never mix.
 
 | Kind | Folders | Knows |
 | --- | --- | --- |
-| Messaging infrastructure | [broker](broker/README.md) and one subpackage per transport: [amqp](broker/amqp/README.md), [kafka](broker/kafka/README.md), [sqs](broker/sqs/README.md), [pubsub](broker/pubsub/README.md), [push](broker/push/README.md), [memory](broker/memory/README.md) | Messages, deliveries and the transport SDK. Nothing about domains. |
+| Messaging infrastructure | [broker](broker/README.md) and one subpackage per transport: [amqp](broker/amqp/README.md), [kafka](broker/kafka/README.md), [sqs](broker/sqs/README.md), [pubsub](broker/pubsub/README.md), [push](broker/push/README.md), [memory](broker/memory/README.md) | Messages, deliveries and the transport SDK. Nothing about domains. Every transport subpackage has code and integration tests. |
 | Domain | One package per aggregate, such as [item](item/README.md) | Entity, validation, rules and persistence. Nothing about brokers. |
 
 Back to the [base README](../README.md).

@@ -1,0 +1,33 @@
+services:
+  sqs:
+    image: softwaremill/elasticmq-native:1.7.1@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
+    ports:
+      - "127.0.0.1:9324:9324"
+    configs:
+      - source: elasticmq
+        target: /opt/elasticmq.conf
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9324/?Action=ListQueues"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+configs:
+  elasticmq:
+    content: |
+      include classpath("application.conf")
+
+      queues {
+        events-dlq {
+          defaultVisibilityTimeout = 120 seconds
+        }
+
+        events {
+          defaultVisibilityTimeout = 120 seconds
+          receiveMessageWait = 20 seconds
+          deadLettersQueue {
+            name = "events-dlq"
+            maxReceiveCount = 10
+          }
+        }
+      }
