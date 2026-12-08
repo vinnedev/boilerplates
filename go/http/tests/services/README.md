@@ -15,4 +15,6 @@ Create `tests/services/<resource>/` with files such as `<resource>_test.go` or `
 
 Use the actual handler registrations when testing versioning. Include a test that reaches the prefixes mounted in `cmd/main.go`, such as an HTTP call to the running application. A test that mounts its own prefixes can pass even when the server's route configuration is wrong.
 
+The template has both. `tests/services/items/items_test.go` runs the matrix through `routes.SetupRoutes` with a fake repository installed by `lib.UseRepositories`, which also covers storage failures and deadlines without Docker. `tests/services/items/items_integration_test.go` repeats the v1 and v2 contracts against the [built binary](../testserver/README.md) and [PostgreSQL](../testdatabase/README.md), and checks the repository adapter directly.
+
 [Route registration](../../routes/README.md) · [Contracts](../../contracts/README.md) · [Services](../../services/README.md) · [Test suite](../README.md)

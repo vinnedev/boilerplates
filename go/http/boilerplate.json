@@ -1,0 +1,164 @@
+{
+  "$schema": "../../schema/boilerplate.schema.json",
+  "id": "go/http",
+  "name": "Go HTTP API",
+  "summary": "A Go request/response JSON API on net/http with versioned routes, PostgreSQL behind a reader/writer repository container, embedded migrations and tests that run the built binary.",
+  "language": "go",
+  "runtime": "go1.27.4",
+  "kind": "http-api",
+  "maturity": "experimental",
+  "use_when": [
+    "Callers send a request and wait for the result in the same connection.",
+    "The service exposes resources as JSON over HTTP, with one or more published API versions that must stay compatible.",
+    "The service owns relational data in PostgreSQL and its operations are reads and writes on that data.",
+    "The team wants routes, controllers and business operations grouped by resource, with the standard library as router and logger."
+  ],
+  "avoid_when": [
+    "Work arrives as messages from a queue or topic and nobody waits for the answer: use go/event-worker.",
+    "The contract is gRPC, GraphQL, WebSocket or server-sent streams: the router, error contract and tests here assume JSON request/response.",
+    "The service renders HTML or serves a front end: this template sends API security headers and has no templates or sessions.",
+    "The service has no relational database: the repository container, pools and migrations would have to be removed by hand.",
+    "The job runs on a schedule with no caller: use a cron or batch job."
+  ],
+  "signals": [
+    "api", "rest", "http", "endpoint", "route", "crud", "resource", "json", "request", "response", "synchronous",
+    "backend for frontend", "bff", "public api", "internal api", "versioned api", "v1", "v2", "pagination",
+    "postgres", "postgresql", "microservice", "gateway", "openapi"
+  ],
+  "stack": {
+    "language": "Go 1.27.4, standard library first",
+    "http": "net/http ServeMux with method and path patterns behind a small route-group type",
+    "database": "PostgreSQL through pgx v5 (pgxpool), separate reader and writer pools, embedded SQL migrations",
+    "logging": "log/slog, JSON by default, request and correlation identifiers on every record",
+    "configuration": "Environment variables validated at startup, optional .env file for local development",
+    "tests": "testing, go-cmp, testcontainers-go, integration tests against the built binary",
+    "lint": "golangci-lint v2 with gosec, plus govulncheck",
+    "container": "Multi-stage build to distroless static, non-root"
+  },
+  "docs": {
+    "guide": "README.md",
+    "agent_rules": "AGENTS.md",
+    "recipes": ["BUILD-GUIDE.md", "PROMPTS.md", "routes/README.md", "lib/migrations/README.md", "docs/LOGGING.md"]
+  },
+  "inputs": [
+    {
+      "name": "module",
+      "prompt": "Go module path of the new service",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._~-]*(/[a-zA-Z0-9._~-]+)+$",
+      "example": "github.com/acme/catalog-api"
+    },
+    {
+      "name": "service",
+      "prompt": "Service name in kebab-case, used in logs, the version route and the database application name",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "example": "catalog-api"
+    }
+  ],
+  "options": [
+    {
+      "name": "callers",
+      "prompt": "Will browsers on another origin call this API directly?",
+      "multiple": false,
+      "default": ["internal"],
+      "choices": [
+        {
+          "value": "browser",
+          "label": "Browser clients on other origins",
+          "hint": "A web front end served from another origin calls the API with fetch, so preflight requests need an answer from the service.",
+          "paths": ["middleware/cors.go", "config/cors.go", "tests/middleware/cors_test.go", "tests/config/cors_test.go", "tests/cmd/cors_test.go"],
+          "lines": [
+            { "file": "cmd/main.go", "contains": "middleware.CORS(" },
+            { "file": "config/env.go", "contains": "values.corsOrigins()" }
+          ],
+          "env_prefixes": ["ALLOWED_ORIGINS"]
+        },
+        {
+          "value": "internal",
+          "label": "Other services, jobs or a gateway only",
+          "hint": "Callers are backends, or a gateway answers CORS before the request arrives, so the service carries no CORS code."
+        }
+      ]
+    }
+  ],
+  "discovery": [
+    {
+      "id": "resources",
+      "ask": "Which resources does the API expose, and for each one which operations, inputs, outputs and expected errors?",
+      "why": "Each resource becomes one services/<resource> package, one contract file and, when persisted, one entity, repository and migration. The example resource items is replaced by them.",
+      "read": "BUILD-GUIDE.md"
+    },
+    {
+      "id": "versioning",
+      "ask": "Is there a published contract that must keep working, and does the first release need one version or two?",
+      "why": "It decides whether cmd mounts only /api/v1 or also /api/v2, and which resources register Routes, RoutesV2 or both.",
+      "read": "routes/README.md"
+    },
+    {
+      "id": "authentication",
+      "ask": "How does a caller prove its identity: a gateway that forwards verified claims, bearer tokens validated in the service, mutual TLS, or nothing because the network is private?",
+      "why": "The template ships no authentication. The answer defines middleware/auth.go and which route groups it wraps before any domain route is exposed.",
+      "read": "middleware/README.md"
+    },
+    {
+      "id": "authorization",
+      "ask": "For each operation, who may call it, and is data scoped by tenant, owner or role?",
+      "why": "Scoping changes repository queries and keys, not only middleware. Sequential item IDs are safe only when every read checks ownership.",
+      "read": "services/README.md"
+    },
+    {
+      "id": "idempotency",
+      "ask": "Which writes can a client or proxy repeat, and what makes a repetition safe: a natural unique key, a client-supplied idempotency key, or neither?",
+      "why": "A natural key becomes a unique constraint answered with 409, as items does. An idempotency key needs a table shared by every instance and the caller identity as scope.",
+      "read": "middleware/README.md"
+    },
+    {
+      "id": "pagination",
+      "ask": "Which collections are listed, in what order, with which filters, and how large can they grow?",
+      "why": "It sets the keyset column and its index, the default and maximum page size, and whether the cursor in the items example fits.",
+      "read": "domain/repositories/README.md"
+    },
+    {
+      "id": "load_and_latency",
+      "ask": "What request rate is expected at peak, what latency is acceptable per operation, and how large can a request body be?",
+      "why": "It sets REQUEST_TIMEOUT, the per-operation deadline, MAX_BODY_BYTES, the pool limits and whether reads need the replica URL.",
+      "read": "config/README.md"
+    },
+    {
+      "id": "database_ownership",
+      "ask": "Does this service own its PostgreSQL schema, or does it read and write a database owned by another service?",
+      "why": "An owned schema keeps lib/migrations and the migrate command, with DATABASE_MIGRATION_URL for a role that holds DDL rights. A foreign schema removes them and tests need the owner's schema.",
+      "read": "lib/migrations/README.md"
+    },
+    {
+      "id": "exposure",
+      "ask": "Is the API reachable from the internet, only through a gateway, or only inside a private network, and where are TLS, rate limiting and request size enforced?",
+      "why": "It decides the CORS option, whether a rate limiter belongs in the service, and which headers and limits the edge already applies.",
+      "read": "middleware/README.md"
+    },
+    {
+      "id": "outbound",
+      "ask": "Does any operation call another service or publish an event?",
+      "why": "An outbound call needs its own client in lib, a timeout inside the request deadline and the correlation identifier forwarded. A published event needs the outbox pattern or the event worker boilerplate.",
+      "read": "lib/README.md"
+    },
+    {
+      "id": "deployment",
+      "ask": "Where does it run (Kubernetes, Cloud Run, ECS, a VM), how are probes configured, how long is the termination grace period, and when do migrations run?",
+      "why": "It maps /live and /ready to the platform probes, sets SHUTDOWN_DELAY plus GRACEFUL_SHUTDOWN_TIMEOUT below the grace period and decides where the migrate command runs in the release.",
+      "read": "cmd/README.md"
+    }
+  ],
+  "scaffold": {
+    "exclude": ["boilerplate.json"],
+    "replace": [
+      { "from": "github.com/vinnedev/boilerplates/go/http", "to": "{module}" },
+      { "from": "http-service", "to": "{service}", "files": [".env.example", "config/*.go", "tests/config/*.go"] }
+    ],
+    "env_example": ".env.example",
+    "after": [
+      ["go", "mod", "tidy"],
+      ["go", "build", "./..."],
+      ["go", "test", "-short", "./..."]
+    ]
+  }
+}

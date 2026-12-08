@@ -4,7 +4,7 @@ Return to the [module architecture](../../README.md). Related layers: [entities]
 
 ## Central container
 
-`domain/repositories/repositories.go` gathers interfaces in `Container`. `Options` carries the `Writer` and `Reader` handles. `New(opts Options)` instantiates each database adapter and assigns it to the corresponding container field. `lib.Repositories()` is the composition point that prepares database access and returns this container to services.
+`domain/repositories/repositories.go` gathers interfaces in `Container`. `Options` carries the `Writer` and `Reader` handles, which are `*pgxpool.Pool` values in the template. `New(opts Options)` instantiates each database adapter and assigns it to the corresponding container field. `lib.Repositories()` is the composition point that prepares database access and returns this container to services.
 
 Reads use `Reader` and writes use `Writer`. When topology has one connection, both can point to the same database. Keeping separate options still allows evolution without changing the service.
 
@@ -18,7 +18,7 @@ Observed operations include creation, lookup by identifier, collection lookup, u
 
 ## Database access and errors
 
-Queries receive values through parameters, never by concatenating client input. If an update accepts selected fields, the service or repository must restrict keys to a known list before forming a statement. A query with no result must retain its cause so the service and controller can distinguish absence from infrastructure failure.
+Queries receive values through parameters, never by concatenating client input. If an update accepts selected fields, the service or repository must restrict keys to a known list before forming a statement. A query with no result must retain its cause so the service and controller can distinguish absence from infrastructure failure. The interface file declares the sentinels of the resource, and the adapter wraps both the sentinel and the driver error, as in `fmt.Errorf("select item %d: %w: %w", id, ErrNotFound, err)`. A unique violation is recognized by its SQLSTATE through `errors.As`, never by message text. Collection queries are ordered and take a limit. In the template, `ListAfter` reads from the reader and `GetByID` reads from the writer, because a client follows the `Location` of a created item before a replica is guaranteed to have it. Send a read to the reader only when a stale answer is acceptable. The `ping` repository keeps the result of its check for one second and lets one check run at a time, so probe traffic cannot occupy the pool.
 
 The repository does not decide HTTP responses or open a connection per operation. It propagates errors with enough diagnostic context without including secrets or sensitive data. [lib](../../lib/README.md) and [config](../../config/README.md) own configuration, transport security, pools, and lifecycle.
 

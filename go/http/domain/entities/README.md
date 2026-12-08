@@ -6,7 +6,7 @@ Return to the [module architecture](../../README.md). Related layers: [contracts
 
 `domain/entities` contains persisted models used by database repositories. The observed convention is `<resource>.entity.go`, all in the `entities` package. Related entities can have their own files when they represent distinct records.
 
-Map each persisted field to its storage representation. For a relational store, use column tags if the selected adapter reads them. A `json` tag may exist for internal interoperability, but it does not make the entity an API contract. Nullable types use pointers. Dates use `time.Time` or a `time.Time` pointer according to nullability. Sensitive fields must be omitted from public serialization.
+Map each persisted field to its storage representation. For a relational store, use column tags if the selected adapter reads them. The template uses `db` tags, which `pgx.RowToStructByName` matches against the selected columns. A `json` tag may exist for internal interoperability, but it does not make the entity an API contract. Nullable types use pointers. Dates use `time.Time` or a `time.Time` pointer according to nullability. Sensitive fields must be omitted from public serialization.
 
 ## Observed projections
 
